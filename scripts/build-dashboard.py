@@ -16,6 +16,7 @@ field_settings = (root / 'scripts/field-settings-view.js').read_text()
 web_resources = (root / 'scripts/web-resources.js').read_text()
 web_view = (root / 'scripts/web-resource-view.js').read_text()
 web_excerpt = (root / 'scripts/web-excerpt.js').read_text()
+web_renderer = (root / 'scripts/web-renderer.js').read_text()
 engine = (root / 'scripts/dashboard.js').read_text()
 view = (root / 'scripts/library-view.js').read_text()
 tail = (root / 'scripts/plugin-tail.js').read_text()
@@ -75,7 +76,7 @@ deepseek_view = (root / 'scripts/deepseek-view.js').read_text()
     'const InboxImport = ((require) => { const module = { exports: {} };\n' + inbox + '\nreturn module.exports; })(ldbRequire);\n'
     'const MobileImport = ((require) => { const module = { exports: {} };\n' + mobile_import + '\nreturn module.exports; })(ldbRequire);\n'
     'const TrashStore = ((require) => { const module = { exports: {} };\n' + trash + '\nreturn module.exports; })(ldbRequire);\n'
-    'let deepSeekModule,deepSeekSecret; function ldbDeepSeek(plugin){if(!deepSeekModule){const Plan=(()=>{const module={exports:{}};\n' + deepseek_plan + '\nreturn module.exports({TagTree,Collections,tr});})();const WebExcerpt=(()=>{const module={exports:{}};\n' + web_excerpt + '\nreturn module.exports({tr});})();const module={exports:{}};\n' + deepseek + '\ndeepSeekModule=module.exports({Plan,WebExcerpt,WebResources,Engine,Collections,TagTree,Organization,Sha256,CitationMetadata,SourceTransaction,loadPdfJs,requestUrl,tr,desktop:Platform.isDesktopApp&&!Platform.isMobile,nodeRequire:require});} return plugin.deepSeek??=new deepSeekModule.Service(plugin);}\n'
+    'let deepSeekModule,deepSeekSecret; function ldbDeepSeek(plugin){if(!deepSeekModule){const Plan=(()=>{const module={exports:{}};\n' + deepseek_plan + '\nreturn module.exports({TagTree,Collections,tr});})();const WebExcerpt=(()=>{const module={exports:{}};\n' + web_excerpt + '\nreturn module.exports({tr});})();const renderWeb=Platform.isDesktopApp&&!Platform.isMobile?(()=>{const module={exports:{}};\n' + web_renderer + '\nreturn module.exports(require).render;})():null;const module={exports:{}};\n' + deepseek + '\ndeepSeekModule=module.exports({Plan,WebExcerpt,renderWeb,WebResources,Engine,Collections,TagTree,Organization,Sha256,CitationMetadata,SourceTransaction,loadPdfJs,requestUrl,tr,desktop:Platform.isDesktopApp&&!Platform.isMobile,nodeRequire:require});} return plugin.deepSeek??=new deepSeekModule.Service(plugin);}\n'
     'function getDeepSeekSecret(){if(!deepSeekSecret){const Plan=(()=>{const module={exports:{}};\n' + deepseek_plan + '\nreturn module.exports({TagTree,Collections,tr});})();const module={exports:{}};\n' + deepseek_secret + '\ndeepSeekSecret=module.exports;}return deepSeekSecret;}\n'
     'let deepSeekWorkClass; function getDeepSeekWork(){if(!deepSeekWorkClass){const Plan=(()=>{const module={exports:{}};\n' + deepseek_plan + '\nreturn module.exports({TagTree,Collections,tr});})();const module={exports:{}};\n' + deepseek_work + '\ndeepSeekWorkClass=module.exports;}return deepSeekWorkClass;}\n'
     + motion + '\n' + text_selection + '\n' + inline_math + '\n' + splitter + '\n' + view + '\n' + tag_view + '\n' + tag_filter + '\n' + search_view + '\n' + advanced_view + '\n' + collection_view + '\n' + setup + '\n' + field_settings + '\n' + deepseek_view + '\n' + web_view + '\n' + tail)

@@ -15,7 +15,7 @@ function ldbDeepSeekWork(plugin){
 }
 function ldbDeepSeekLabel(plugin){
  const w=plugin.deepSeekWork;
- if(w?.running)return tr(w.stopping?'正在停止…':w.phase==='reading'?'读取内容':w.phase==='applying'?'正在应用':'DeepSeek 分析中')+' '+Math.min(w.done+1,w.total)+' / '+w.total;
+ if(w?.running)return tr(w.stopping?'正在停止…':w.phase==='reading'?'读取内容':w.phase==='rendering'?'正在加载动态网页':w.phase==='applying'?'正在应用':'DeepSeek 分析中')+' '+Math.min(w.done+1,w.total)+' / '+w.total;
  if(w?.plan)return tr('分类方案待确认');
  if(w?.pending.length)return w.pending.length+' '+tr('项待确认');
  if(w?.phase==='error')return tr('需要处理');
@@ -48,6 +48,7 @@ class DeepSeekBetaModal extends Modal{
   const modelRow=this.scroll.createDiv('ldb-deepseek-model-row');source.before(modelRow);const modelField=this.field(modelRow,'模型');this.modelSelect=modelField.createEl('select',{attr:{'aria-label':tr('模型')}});this.modelSelect.addEventListener('change',()=>this.perform(()=>this.changeModel(this.modelSelect.value)));this.modelsButton=this.button(modelRow,'刷新模型',()=>this.loadModels(true));
   this.generate=this.taskButton(source,'开始整理',()=>this.needsPlan()?this.work.planInbox(this.batch()):this.work.organize(this.batch()),'mod-cta');
   this.task=this.scroll.createDiv({cls:'ldb-deepseek-task',attr:{role:'status','aria-live':'polite'}});const taskTop=this.task.createDiv('ldb-deepseek-task-heading');this.taskIcon=taskTop.createSpan('ldb-deepseek-task-icon');this.taskTitle=taskTop.createEl('strong');this.filename=this.task.createDiv('ldb-deepseek-current');this.track=this.task.createDiv('ldb-deepseek-track');this.bar=this.track.createDiv('ldb-deepseek-bar');
+  this.webPanel=this.scroll.createDiv();this.webForms=new Map();
   this.batchBar=this.scroll.createDiv('ldb-deepseek-result-heading');this.batchStatus=this.batchBar.createEl('strong');this.nextBatchButton=this.taskButton(this.batchBar,'继续下一批',()=>this.work.nextBatch(),'mod-cta');this.discardQueueButton=this.button(this.batchBar,'取消剩余批次',()=>this.work.discardQueue());
   this.planPanel=this.scroll.createDiv('ldb-deepseek-plan');
   this.preview=this.scroll.createDiv();const resultTop=this.preview.createDiv('ldb-deepseek-result-heading');this.resultTitle=resultTop.createEl('strong');this.applyAll=this.taskButton(resultTop,'全部应用',()=>this.work.apply(this.work.ready),'mod-cta');this.clearButton=this.button(resultTop,'清除结果',()=>this.work.clearResults(),'ldb-deepseek-text-button');this.results=this.preview.createDiv('ldb-deepseek-results');
@@ -74,7 +75,7 @@ class DeepSeekBetaModal extends Modal{
   this.passInput=this.config.createEl('input',{type:'password',attr:{placeholder:tr('同步口令（至少 12 个字符）'),'aria-label':tr('同步口令（至少 12 个字符）'),autocomplete:'off'}});
   for(const input of [this.keyInput,this.passInput])input.addEventListener('input',()=>this.syncKeyControls());
   const sync=this.config.createDiv('ldb-actions');this.unlockButton=this.button(sync,'解锁同步密钥',()=>this.unlockSecret(),'mod-cta');this.saveButton=this.button(sync,'加密保存到 iCloud',()=>this.saveSecret());
-  const more=this.config.createEl('details',{cls:'ldb-deepseek-secret-more'});more.createEl('summary',{text:tr('同步说明与密钥管理')});more.createEl('p',{cls:'ldb-deepseek-caption',text:tr('勾选记住后，API Key 保存在此设备的 Obsidian 密钥存储，重开插件无需解锁。同步口令不会保存；iCloud 仅同步加密密钥，其他设备需先解锁一次。忘记口令可重新配置密钥。')});more.createEl('p',{cls:'ldb-deepseek-caption',text:tr('锁定后需重新输入同步口令或 API Key，不会自动解锁；保留同步配置和整理结果。')});more.createEl('p',{text:tr('整理会将选中 PDF 或网页的正文、分类和标签发送给 DeepSeek，不发送 Notes 或审稿材料。网页优先使用 DeepSeek Fetch，失败时直接读取原网址。每批最多 20 篇，每篇最多 48,000 字符；PDF 最多 50 MB、12 页。关闭面板后继续，退出 Obsidian 后停止。')});
+  const more=this.config.createEl('details',{cls:'ldb-deepseek-secret-more'});more.createEl('summary',{text:tr('同步说明与密钥管理')});more.createEl('p',{cls:'ldb-deepseek-caption',text:tr('勾选记住后，API Key 保存在此设备的 Obsidian 密钥存储，重开插件无需解锁。同步口令不会保存；iCloud 仅同步加密密钥，其他设备需先解锁一次。忘记口令可重新配置密钥。')});more.createEl('p',{cls:'ldb-deepseek-caption',text:tr('锁定后需重新输入同步口令或 API Key，不会自动解锁；保留同步配置和整理结果。')});more.createEl('p',{text:tr('整理会将选中 PDF 或网页的正文、分类和标签发送给 DeepSeek，不发送 Notes 或审稿材料。网页优先使用 DeepSeek Fetch，失败时直接读取原网址。桌面端可用本机隔离浏览器加载动态页面。每批最多 20 篇，每篇最多 48,000 字符；PDF 最多 50 MB、12 页。关闭面板后继续，退出 Obsidian 后停止。')});
   const extra=more.createDiv('ldb-actions');this.disableButton=this.button(extra,'关闭并清除本机密钥',()=>{try{getDeepSeekSecret().forgetDevice(this.app);}catch(e){throw this.secretError(e);}this.service.disable();this.service.locked=true;this.resetKeyEditor();this.motion.setOpen(this.config,true);});this.forgetButton=this.button(extra,'移除同步密钥',()=>this.forgetSecret());
  }
  refreshDeviceState(){this.deviceState=getDeepSeekSecret().deviceState(this.app,this.plugin.settings.deepSeekEncrypted);}
@@ -132,12 +133,12 @@ class DeepSeekBetaModal extends Modal{
   if(this.closed||!this.task)return;if(this.renderDoc?.hidden){this.pendingSync=true;return;}this.cancelSync();this.pendingSync=false;const w=this.work,busy=this.working,ready=this.service.enabled&&!this.service.wire,pending=w.pending.length;
   this.syncKeyControls();ldbDeepSeekProps(this.mode,{disabled:busy||!!w.plan||!!w.queuedCount});ldbDeepSeekProps(this.generate,{disabled:busy||!!w.queuedCount||!ready||!this.service.selectedModel()||!this.batch().length||!!pending||!!w.plan,title:pending?tr('请先应用或清除当前结果'):''});
   ldbDeepSeekText(this.generate,tr(this.needsPlan()?'规划收件箱':'开始整理'));
-  this.syncBatches();
+  this.syncBatches();this.syncWebForms();
   this.syncModels();
   for(const [mode,opt] of Object.entries(this.scopeOptions))ldbDeepSeekText(opt,tr(mode==='selection'?'当前选择':mode==='inbox'?'收件箱':'文献库中信息不完整的论文')+' · '+this.batch(mode).length);
   ldbDeepSeekProps(this.task,{hidden:['idle','ready','done','plan'].includes(w.phase)});ldbDeepSeekClass(this.task,'is-working',w.running);ldbDeepSeekClass(this.task,'is-error',w.phase==='error');ldbDeepSeekText(this.taskTitle,ldbDeepSeekLabel(this.plugin));ldbDeepSeekText(this.filename,w.filename||w.error||'');ldbDeepSeekProps(this.filename,{hidden:!w.filename&&!w.error,title:w.filename||w.error});ldbDeepSeekProps(this.track,{hidden:!w.running});ldbDeepSeekProps(this.bar.style,{width:(w.total?100*w.done/w.total:0)+'%'});const icon=w.running?'loader-circle':w.phase==='error'?'circle-alert':w.phase==='stopped'?'pause':'check';if(icon!==this.taskIconName){this.taskIconName=icon;setIcon(this.taskIcon,icon);}
   ldbDeepSeekProps(this.cancelButton,{hidden:!w.running,disabled:!!w.stopping});ldbDeepSeekText(this.closeButton,tr(w.running?'后台继续':'关闭'));ldbDeepSeekText(this.footerHint,w.running?tr('关闭面板后继续整理'):'');
-  ldbDeepSeekProps(this.preview,{hidden:!w.items.length});ldbDeepSeekProps(this.empty,{hidden:w.items.length>0||w.running||!!w.plan});ldbDeepSeekText(this.resultTitle,tr('整理结果')+' · '+pending);ldbDeepSeekProps(this.applyAll,{disabled:busy||!ready||!w.ready.length});ldbDeepSeekProps(this.clearButton,{disabled:busy});
+  ldbDeepSeekProps(this.preview,{hidden:!w.items.some(i=>!i.webFallback)});ldbDeepSeekProps(this.empty,{hidden:w.items.length>0||w.running||!!w.plan||!!w.planFallback});ldbDeepSeekText(this.resultTitle,tr('整理结果')+' · '+pending);ldbDeepSeekProps(this.applyAll,{disabled:busy||!ready||!w.ready.length});ldbDeepSeekProps(this.clearButton,{disabled:busy});
   this.syncPlan();
   ldbDeepSeekText(this.empty,tr(this.needsPlan()?'先规划分类与子类，确认后再整理摘要和标签。':'生成篇名、TL;DR、标签和分类，修改后应用。'));
   if(this.renderedRevision!==w.revision&&this.renderResults()!==false)this.renderedRevision=w.revision;
@@ -148,6 +149,32 @@ class DeepSeekBetaModal extends Modal{
    if(view.controlsDisabled!==disabled){view.controlsDisabled=disabled;for(const input of view.body.querySelectorAll('input,textarea,select,button'))input.disabled=disabled;for(const select of view.body.querySelectorAll('[data-child]'))select.disabled=disabled||!select.dataset.parent;}
    ldbDeepSeekProps(view.apply,{disabled:disabled||!ready||!!item.tagInput?.trim()||!!review.error});ldbDeepSeekProps(view.ignore,{disabled:busy});ldbDeepSeekText(view.validation,item.tagError||review.error||'');
   }
+ }
+ syncWebForms(){
+  if(!this.webPanel)return;
+  const w=this.work,sources=w.planFallback?[w.planFallback]:w.items.filter(i=>i.webFallback).map(i=>i.webFallback);
+  this.webPanel.hidden=!sources.length;
+  for(const [source,form] of this.webForms)if(!sources.includes(source)){form.input.value='';form.root.remove();this.webForms.delete(source);}
+  for(const source of sources){
+   if(!this.webForms.has(source))this.webForms.set(source,this.webForm(source,sources.length===1));
+   this.webForms.get(source).sync();
+  }
+ }
+ webForm(source,open){
+  const root=this.webPanel.createEl('details',{cls:'ldb-web-paste'});root.open=open;
+  root.createEl('summary',{text:tr('粘贴网页正文')+' · '+WebResources.fallbackTitle(source.url),attr:{title:source.url}});
+  root.createDiv({cls:'ldb-deepseek-caption',text:tr('从原网页复制标题和正文。仅在点击继续后发送给 DeepSeek，不保存原文。')});
+  const input=root.createEl('textarea',{attr:{rows:'5',placeholder:tr('在此粘贴公开网页正文（160 至 48,000 字符）'),'aria-label':tr('粘贴网页正文'),spellcheck:'false',autocomplete:'off'}});
+  const actions=root.createDiv('ldb-actions'),count=actions.createSpan('ldb-deepseek-caption');
+  ldbButton(actions,'Open ↗',()=>this.plugin.openPDF(source.path));
+  const submit=this.taskButton(actions,'使用正文继续',()=>this.work.submitWebText(source,input.value),'mod-cta');
+  const sync=()=>{
+   const ready=this.service.enabled&&this.service.selectedModel()&&!this.service.wire&&!this.working;
+   input.disabled=this.working;submit.disabled=!ready||!this.service.validWebText(input.value);
+   ldbDeepSeekText(count,input.value.trim().length+' / 48,000');
+  };
+  input.addEventListener('input',sync);
+  return {root,input,sync};
  }
  syncBatches(){
   const w=this.work,q=w.queue,busy=this.working,queued=w.queuedCount;
@@ -196,7 +223,7 @@ class DeepSeekBetaModal extends Modal{
  renderResults(){
   if(!this.plugin.snapshot)return false;const w=this.work;for(const [item,view] of this.itemViews)if(!w.items.includes(item)||item.ignored){view.root.remove();this.itemViews.delete(item);}
   for(const item of w.items){
-   if(item.ignored)continue;
+   if(item.ignored||item.webFallback)continue;
    if(!item.proposal){if(!this.results.querySelector('[data-error-path="'+CSS.escape(item.path)+'"]'))this.results.createDiv({cls:'ldb-form-error',text:item.filename+': '+item.error,attr:{'data-error-path':item.path}});continue;}
    let view=this.itemViews.get(item);if(!view){view=this.renderProposal(item);this.itemViews.set(item,view);}
    view.root.hidden=!!item.ignored;view.state.setText(item.applied?tr('已应用'):item.error?tr('需要处理'):'');view.error?.setText(item.error||'');if(item.applied){this.motion.setOpen(view.root,false);if(!this.motion.disclosures.has(view.root))this.unmountProposal(view);}
@@ -308,6 +335,7 @@ class DeepSeekBetaModal extends Modal{
  onClose(){
   this.closed=true;this.motion?.destroy();this.motion=null;this.cancelSync();this.renderDoc?.removeEventListener('visibilitychange',this.onVisibility);this.renderDoc=this.renderWin=this.onVisibility=null;
   this.tagMap?.close(true);this.tagMap=null;this.unsubscribe?.();this.unsubscribe=null;if(this.plugin.deepSeekModal===this)this.plugin.deepSeekModal=null;if(this.keyInput)this.keyInput.value=this.passInput.value='';
+  for(const form of this.webForms?.values()||[])form.input.value='';this.webForms?.clear();this.webPanel=null;
   this.itemViews.clear();this.proposalViews=new WeakMap();this.planControls=[];this.renderedPlan=this.refreshPlanChoices=null;this.batchCache=this.modelOptions=null;this.paths=[];this.scopeOptions={};this.contentEl.empty();
   for(const key of ['batchBar','batchStatus','nextBatchButton','discardQueueButton','planPanel','planActions','scroll','error','mode','modelSelect','modelsButton','generate','task','taskIcon','taskTitle','filename','track','bar','preview','resultTitle','applyAll','clearButton','results','empty','footerHint','cancelButton','closeButton','keyStatus','keyEditor','enableButton','lockButton','changeKeyButton','changeSyncButton','cancelKeyButton','config','rememberInput','keyInput','passInput','unlockButton','saveButton','disableButton','forgetButton'])this[key]=null;
  }

@@ -96,6 +96,9 @@ function ldbGroupReorderTarget(element,plugin,scope,name,parent){
 function ldbButton(parent,text,action,cls='') {
   const b=parent.createEl('button',{text,cls,attr:{type:'button'}}); b.addEventListener('click',action); return b;
 }
+function ldbTreeSpacer(parent){
+  return parent.createSpan({cls:'ldb-tree-spacer',attr:{'aria-hidden':'true'}});
+}
 function ldbViewVisible(view){return !view.contentEl?.ownerDocument?.hidden&&view.containerEl?.isShown?.()!==false;}
 class LibraryNavigation extends ItemView {
   constructor(leaf,plugin){super(leaf);this.plugin=plugin;this.collapsed=new Set();}
@@ -254,9 +257,10 @@ class LibraryNavigation extends ItemView {
     }
   }
   renderChildren(button,scope,parent,add){
-    const group=this.plugin.snapshot?.collections?.find(g=>g.scope===scope&&g.name===parent);if(!group)return;
-    const key=JSON.stringify([scope,parent]),children=group.subgroups||[];
-    if(!children.length)return;
+    const group=this.plugin.snapshot?.collections?.find(g=>g.scope===scope&&g.name===parent);
+    const children=group?.subgroups||[];
+    if(!children.length){button.prepend(ldbTreeSpacer(button));return;}
+    const key=JSON.stringify([scope,parent]);
     const toggle=button.createSpan({cls:'ldb-tree-toggle',attr:{role:'button',tabindex:'0'}});
     setIcon(toggle,'chevron-right');button.prepend(toggle);
     const region=button.parentElement.createDiv('ldb-nav-children'),inner=region.createDiv('ldb-nav-children-inner');
@@ -308,6 +312,7 @@ class LibraryNavigation extends ItemView {
     if(!button.isConnected){this.render();new Notice(tr('列表已更新，请重新右键重命名'));return;}
     this.renaming={scope,name};
     const editor=button.ownerDocument.createElement('div');editor.className='ldb-nav-item is-child ldb-nav-renaming';
+    if(scope==='library'||scope==='projects')ldbTreeSpacer(editor);
     setIcon(editor.createSpan('ldb-nav-icon'),'folder');
     const input=editor.createEl('input',{type:'text',cls:'ldb-nav-rename-input',attr:{'aria-label':scope==='library'?tr('重命名分类'):scope==='projects'?tr('重命名项目'):tr('重命名 Venue')}});input.value=name;
     button.replaceWith(editor);let saving=false,finished=false;
@@ -677,14 +682,16 @@ class LiteratureBrowser extends ItemView {
       if(ldbDeepSeekAvailable(this.plugin)&&(this.isPublic()||this.scope==='inbox'))menu.addItem(item=>item.setTitle('DeepSeek Beta…').setIcon('sparkles').onClick(()=>ldbOpenDeepSeek(this.plugin,rows.map(r=>r.path))));
       this.addBookmarkMenu(menu,rows);
       if(this.isPublicRecord(row)&&this.plugin.snapshot.collections){
-        menu.addItem(item=>item.setTitle(tr('加入分类／项目…')).setIcon('folder-plus').onClick(()=>ldbOpenCollectionMenu(this.plugin,rows,{x:e.clientX,y:e.clientY},this.contentEl.ownerDocument)));
-        if(this.groupingCollection())menu.addItem(item=>item.setTitle(tr('设置子类…')).setIcon('folder').onClick(()=>ldbChildMenu(this.plugin,rows,{scope:this.scope,name:this.filters.category},{x:e.clientX,y:e.clientY},this.contentEl.ownerDocument)));
-        if(this.filters.subgroup)menu.addItem(item=>item.setTitle(tr('移出子类')).setIcon('minus').onClick(()=>this.moveOutOfChild(rows)));
-        if(this.filters.category&&this.filters.category!==Engine.UNFILED_CATEGORY){
-          menu.addItem(item=>item.setTitle(tr('移到…')).setIcon('folder-input').onClick(()=>ldbOpenMoveMenu(this.plugin,rows,{scope:this.scope,name:this.filters.category},{x:e.clientX,y:e.clientY},this.contentEl.ownerDocument)));
+        const group=this.groupingCollection(),current=group?{scope:group.scope,name:group.name}:null;
+        const others=this.plugin.snapshot.collections.filter(g=>!ldbSameCollection(g,current));
+        const position={x:e.clientX,y:e.clientY},doc=this.contentEl.ownerDocument;
+        if(others.length)menu.addItem(item=>item.setTitle(tr('加入分类／项目…')).setIcon('folder-plus').onClick(()=>ldbOpenCollectionMenu(this.plugin,rows,position,doc,current)));
+        if(current){
+          menu.addItem(item=>item.setTitle(tr(group.subgroups?.length?'设置子类…':'新建子类…')).setIcon('folder').onClick(()=>ldbChildMenu(this.plugin,rows,current,position,doc,true)));
+          if(others.some(g=>g.scope===current.scope))menu.addItem(item=>item.setTitle(tr('移到…')).setIcon('folder-input').onClick(()=>ldbOpenMoveMenu(this.plugin,rows,current,position,doc)));
         }
         menu.addItem(item=>item.setTitle(tr('导出选中文献…')).setIcon('download').onClick(()=>new CitationExportModal(this.plugin,rows,tr('选中文献')).open()));
-        if(this.filters.category&&this.filters.category!==Engine.UNFILED_CATEGORY)menu.addItem(item=>item.setTitle(tr(this.scope==='projects'?'从当前项目移除':'从当前分类移除')).setIcon('minus').onClick(()=>this.removeMembership(rows)));
+        if(current)menu.addItem(item=>item.setTitle(tr(this.scope==='projects'?'从当前项目移除':'从当前分类移除')).setIcon('minus').onClick(()=>this.removeMembership(rows)));
       }
       menu.addItem(item=>item.setTitle(tr('移至回收站')).setIcon('trash-2').onClick(()=>this.requestDelete(row)));menu.showAtMouseEvent(e);
     });
@@ -1060,7 +1067,7 @@ class LiteratureBrowser extends ItemView {
       const groups=this.detailEl.createDiv('ldb-memberships');
       for(const group of this.plugin.snapshot.collections.filter(g=>g.members.some(m=>m.path===row.path))){
         const child=group.members.find(m=>m.path===row.path).subgroup||'',label=group.name+(child?' / '+child:''),chip=this.button(groups,label,e=>{const rect=e.currentTarget.getBoundingClientRect();ldbChildMenu(this.plugin,[this.detailRow],{scope:group.scope,name:group.name},{x:rect.left,y:rect.bottom},this.contentEl.ownerDocument);},'ldb-tag');
-        chip.setAttribute('data-ldb-motion','chip:category:'+group.scope+':'+group.name);chip.title=tr('设置子类…');
+        chip.setAttribute('data-ldb-motion','chip:category:'+group.scope+':'+group.name);chip.title=tr(group.subgroups?.length?'设置子类…':'新建子类…');
       }
     }
     if(this.isPublicRecord()){

@@ -19,6 +19,7 @@ class Element{
   createDiv(o){return this.createEl('div',o);}createSpan(o){return this.createEl('span',o);}
   setAttribute(k,v){this.attributes[k]=v;}addEventListener(){}addClass(){}toggleClass(){}
   setText(t){this.textContent=t;}empty(){this.children=[];}appendChild(e){this.children.push(e);}
+  prepend(e){this.children=[e,...this.children.filter(child=>child!==e)];}
   get lastElementChild(){return this.children.at(-1);}
   querySelector(selector){return this.children.find(e=>e.cls===selector.slice(1));}
 }
@@ -33,6 +34,8 @@ const plugin={snapshot:{library:[],inbox:[],reviews:[],submissions:[],categories
   const nav=new sandbox.module.exports.Navigation({},plugin);await nav.onOpen();
   assert.equal(nav.countdowns.length,3,'Only known project/venue deadlines get badges, including empty venues.');
   const first=nav.countdowns[0];assert.equal(first.name,'Project');
+  assert.equal(first.button.children[0].cls,'ldb-tree-spacer','Projects without children reserve the toggle column');
+  assert.equal(nav.countdowns[1].button.children[0].cls,'ldb-nav-icon','Venue indentation stays unchanged');
   assert.equal(first.badge.textContent,'12d');assert.equal(first.badge.title,'截止：2026-10-21 23:59 AoE');
   assert.equal(first.button.querySelector('.ldb-nav-count').textContent,'0');
   assert.equal(first.button.querySelector('.ldb-nav-label').children[0].textContent,'Project');

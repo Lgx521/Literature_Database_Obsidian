@@ -4,16 +4,17 @@ class Element{
  createEl(tag,o){const e=new Element(o);e.tag=tag;this.children.push(e);return e;}createDiv(o){return this.createEl('div',o);}createSpan(o){return this.createEl('span',o);}
  setText(t){this.textContent=t;}addEventListener(n,f){this.events[n]=f;}focus(){this.focused=true;}click(){return this.events.click?.();}empty(){this.children=[];}getBoundingClientRect(){return {left:12,bottom:34};}
 }
+class TFile{constructor(path){this.path=path;}}
 class Modal{constructor(){this.contentEl=new Element();this.titleEl=new Element();}open(){this.onOpen?.();}close(){this.closed=true;this.onClose?.();}}
 class MenuItem{
- setSubmenu(){return this.submenu=new Menu();}
+ setSubmenu(){return this.submenu=new Menu();}setIcon(v){this.icon=v;return this;}
  setTitle(t){this.title=t;return this;}setChecked(v){this.checked=v;return this;}setIsLabel(v){this.label=v;return this;}setDisabled(v){this.disabled=v;return this;}onClick(f){this.action=f;return this;}
 }
 class Menu{
  constructor(){this.items=[];Menu.last=this;}setUseNativeMenu(v){this.native=v;return this;}addSeparator(){this.items.push({separator:true});return this;}addItem(f){const item=new MenuItem();f(item);this.items.push(item);return this;}
  onHide(callback){this.hiddenCallback=callback;}showAtPosition(p,doc){this.position=p;this.doc=doc;this.shown=true;}hide(){this.shown=false;const callback=this.hiddenCallback;this.hiddenCallback=null;callback?.();}
 }
-const notices=[],ctx={module:{exports:{}},setTimeout,clearTimeout,require:n=>n==='obsidian'?{Plugin:class{},ItemView:class{},Modal,Menu,Notice:class{constructor(t){notices.push(t);}}}:require(n)};
+const notices=[],ctx={module:{exports:{}},setTimeout,clearTimeout,require:n=>n==='obsidian'?{Plugin:class{},ItemView:class{},Modal,Menu,TFile,Notice:class{constructor(t){notices.push(t);}}}:require(n)};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../main.js'),'utf8')+'\nmodule.exports.Controls={CollectionMembershipMenu,CollectionMoveMenu,ldbPaperVenueMenu,ldbSharedDeadlineChoice,CategoryModal,VenueModal,ldbOpenCollectionMenu,ldbChildMenu};',ctx);
 const {CollectionMembershipMenu,CollectionMoveMenu,ldbPaperVenueMenu,ldbSharedDeadlineChoice,CategoryModal,VenueModal,ldbOpenCollectionMenu,ldbChildMenu}=ctx.module.exports.Controls;
 const children=e=>e.children.flatMap(x=>[x,...children(x)]),get=(modal,label)=>children(modal.contentEl).find(e=>e.attributes['aria-label']===label),button=(modal,label)=>children(modal.contentEl).find(e=>e.tag==='button'&&e.textContent===label);
@@ -36,7 +37,7 @@ const children=e=>e.children.flatMap(x=>[x,...children(x)]),get=(modal,label)=>c
  // Explicit moves use the same native menu; only same-type destinations, with no extra modal.
  plugin.changeMembership=async(rows,target,from,move,expected)=>{assert.equal(move,true);assert(expected);text=C.change(text,rows.map(r=>r.path),target,{from,move});plugin.snapshot.collections=C.parse(text).groups;};
  const mover=new CollectionMoveMenu(plugin,rows,{scope:'library',name:'B'},position,doc);mover.show();
- assert(mover.menu.native);assert(mover.menu.items.find(i=>i.title?.replace(/^✓ /,'')==='B').checked);assert(mover.menu.items.find(i=>i.title?.replace(/^✓ /,'')==='B').disabled);assert(!mover.menu.items.some(i=>i.title?.replace(/^✓ /,'')==='Work'));
+ assert(mover.menu.native);assert(!mover.menu.items.some(i=>i.title==='B'));assert(!mover.menu.items.some(i=>i.title?.replace(/^✓ /,'')==='Work'));
  await mover.menu.items.find(i=>i.title?.replace(/^✓ /,'')==='A').action();assert(mover.closed);assert.equal(C.parse(text).groups.find(g=>g.name==='A').members.length,2);assert.equal(C.parse(text).groups.find(g=>g.name==='B').members.length,0);
  // Child menus change the placement, not parent membership. Stale choices cannot overwrite another edit.
  text=C.addChild(text,'library','A','Methods');text=C.addChild(text,'library','A','Experiments');plugin.snapshot.collections=C.parse(text).groups;
@@ -45,7 +46,7 @@ const children=e=>e.children.flatMap(x=>[x,...children(x)]),get=(modal,label)=>c
  await childMenu.items.find(i=>i.title==='Methods').action();assert(C.parse(text).groups.find(g=>g.name==='A').members.every(m=>m.subgroup==='Methods'));
  childMenu=ldbChildMenu(plugin,rows,{scope:'library',name:'A'},position,doc);text=C.change(text,[rows[0].path],{scope:'library',name:'A',subgroup:'Experiments'});plugin.snapshot.collections=C.parse(text).groups;
  await childMenu.items.find(i=>i.title==='未分组').action();assert(notices.includes('Stale placement'));assert.equal(C.parse(text).groups.find(g=>g.name==='A').members[0].subgroup,'Experiments');
- // Native parent -> child menus, including movement within the current parent.
+ // Native parent -> child menus retain their checked-item removal semantics.
  plugin.changeMembership=async(rows,target,from,move,expected)=>{
    assert(expected);const groups=C.parse(text).groups,result=C.transferSummary(groups,rows.map(r=>r.path),target,{from,move});
    text=C.change(text,rows.map(r=>r.path),target,{from,move});plugin.snapshot.collections=C.parse(text).groups;return result;
@@ -62,13 +63,19 @@ const children=e=>e.children.flatMap(x=>[x,...children(x)]),get=(modal,label)=>c
  const nativeCallback=toggleOff.action;nested.menu.hide();await new Promise(r=>setTimeout(r,350));
  assert(nested.closed);assert.equal(nested.rows.length,0);assert.equal(nested.actions.length,0);assert.equal(plugin.membershipMenu,null);
  const dismissed=text;await nativeCallback();assert.equal(text,dismissed,'A callback retained by the native host is inert after dismissal');
- const within=new CollectionMoveMenu(plugin,rows,{scope:'library',name:'A'},position,doc);within.show();
- const currentParent=within.menu.items.find(i=>i.title?.replace(/^✓ /,'')==='A');assert.notEqual(typeof currentParent.checked,'boolean');assert.equal(currentParent.title,'✓ A');const childrenA=currentParent.submenu;
- assert(childrenA.items.find(i=>i.title==='Methods').disabled);assert(!childrenA.items.find(i=>i.title==='Experiments').disabled);
- await childrenA.items.find(i=>i.title==='Experiments').action();assert(within.closed);
+ const current={scope:'library',name:'A'};
+ const scoped=new CollectionMembershipMenu(plugin,rows,position,doc,current);scoped.show();
+ assert(!scoped.menu.items.some(i=>i.title==='✓ A'));assert(scoped.menu.items.some(i=>i.title==='B'));scoped.close();
+ const within=ldbChildMenu(plugin,rows,current,position,doc);
+ assert(within.items.find(i=>i.title==='Methods').disabled);assert(!within.items.find(i=>i.title==='Experiments').disabled);
+ assert.equal(within.items.at(-1).title,'新建子类…');
+ const late=within.items.at(-1).action;
+ await within.items.find(i=>i.title==='Experiments').action();assert(!plugin.membershipMenu);
+ late();assert(!plugin.childPlacementModal,'Dismissed callbacks cannot create children');
  assert(plugin.snapshot.collections.find(g=>g.name==='A').members.every(m=>m.subgroup==='Experiments'));
  text=C.addChild(text,'library','B','Target child');plugin.snapshot.collections=C.parse(text).groups;
  const across=new CollectionMoveMenu(plugin,rows,{scope:'library',name:'A'},position,doc);across.show();
+ assert(!across.menu.items.some(i=>i.title?.includes('A')));
  await across.menu.items.find(i=>i.title?.replace(/^✓ /,'')==='B').submenu.items.find(i=>i.title==='Target child').action();
  assert.equal(plugin.snapshot.collections.find(g=>g.name==='A').members.length,0);assert(plugin.snapshot.collections.find(g=>g.name==='B').members.every(m=>m.subgroup==='Target child'));
  assert(notices.at(-1).includes('已移动 2 篇至 B / Target child'));
@@ -94,6 +101,56 @@ const children=e=>e.children.flatMap(x=>[x,...children(x)]),get=(modal,label)=>c
  await submenu('Work').items.find(i=>i.title==='未分组').action();assert.equal(plugin.snapshot.collections.find(g=>g.name==='Work').members.length,0,'Checked Ungrouped removes the project too');
  await submenu('B').items.find(i=>i.title==='Target child').action();assert.equal(plugin.snapshot.collections.find(g=>g.name==='B').members.length,0,'Checked category children follow the same removal rule');assert.equal(plugin.snapshot.collections.find(g=>g.name==='Flat project').members.length,2);
  const cancelledAction=projectPicker.menu.items.find(i=>i.title==='Flat project').action;projectPicker.close();const unchanged=text;await cancelledAction();assert.equal(text,unchanged,'Explicit teardown still revokes callbacks immediately');
+ // Use the built manager's normal backup + vault.process path with synthetic tables.
+ const E=require('./dashboard'),manager=new ctx.module.exports();
+ let library=fs.readFileSync('templates/empty-vault/library.md','utf8');
+ for(const r of rows)library=E.addLibraryEntry(library,r.path);
+ const papers=E.parseLibrary(library),paths=papers.map(r=>r.path);
+ const project={scope:'projects',name:'A'};
+ let data=C.add(C.add(C.empty(),'library','A'),'projects','A');
+ for(const group of [current,project])data=C.change(data,paths,group);
+ data=C.setNote(data,'A',paths[0],'Keep my notes','');
+ let writes=0,backups=0,beforeSave=null;
+ manager.app={workspace:{getLeavesOfType:()=>[]},vault:{
+   getAbstractFileByPath:p=>new TFile(p),read:async f=>f.path==='library.md'?library:data,
+   adapter:{exists:async()=>true,write:async(p,t)=>{assert.equal(t,data);backups++;beforeSave?.();}},
+   process:async(f,transform)=>{assert.equal(f.path,'collections.md');data=transform(data);writes++;}
+ }};
+ manager.refresh=async()=>{manager.snapshot={collections:C.parse(data).groups};};await manager.refresh();
+ const createFor=(group,selection=papers)=>{
+   const menu=ldbChildMenu(manager,selection,group,position,doc);
+   menu?.items.at(-1).action();
+   const modal=manager.childPlacementModal,input=get(modal,'子类名称'),save=button(modal,'创建并移入 '+selection.length+' 篇');
+   assert(save.disabled);assert(input.focused);
+   return {modal,input,save,enter(name){input.value=name;input.events.input();}};
+ };
+ const initial=data;
+ ldbChildMenu(manager,papers,project,position,doc,true);
+ assert(!manager.childPlacementModal);manager.membershipMenu.close();
+ await new Promise(r=>setTimeout(r,5));assert(!manager.childPlacementModal,'Replaced native popups release their scheduled actions');
+ let ui=createFor(project);
+ ui.enter('Draft');ui.input.events.keydown({key:'Enter',isComposing:true});
+ assert(!manager.recordBusy);assert.equal(writes,0);
+ ui.input.events.keydown({key:'Escape',preventDefault(){}});await ui.save.click();assert.equal(data,initial);
+ assert(!manager.childPlacementModal);assert.equal(backups,0);
+ ui=createFor(project);ui.enter('  Papers  ');await Promise.all([ui.save.click(),ui.save.click()]);
+ assert.equal(writes,1);assert.equal(backups,1);assert.equal(manager.childPlacementModal,null);
+ let saved=C.parse(data).groups;assert.deepEqual(saved.find(g=>g.scope==='library').subgroups,[]);
+ const savedProject=saved.find(g=>g.scope==='projects');assert.deepEqual(savedProject.subgroups,['Papers']);
+ assert.equal(savedProject.members[0].notes,'Keep my notes');assert(savedProject.members.every(m=>m.subgroup==='Papers'));
+ ui=createFor(project,[papers[0]]);ui.enter('papers');await ui.save.click();
+ assert.equal(writes,1);assert(!ui.modal.closed);assert.equal(ui.input.value,'papers');assert(!ui.save.disabled);
+ ui.enter('Other');await ui.save.click();assert.equal(writes,2);
+ const placements=()=>C.placementState(C.parse(data).groups,paths,project);
+ assert.deepEqual(placements().map(m=>m.subgroup),['Other','Papers']);assert.equal(placements()[0].notes,'Keep my notes');
+ ui=createFor(project);ui.enter('Concurrent');data=C.setNote(data,'A',paths[0],'Externally edited','Keep my notes');
+ const changed=data;await ui.save.click();assert.equal(data,changed);assert(!ui.modal.closed);ui.modal.close();
+ await manager.refresh();ui=createFor(current);ui.enter('Cancelled');beforeSave=()=>{data=C.addChild(data,'library','A','Concurrent child');};
+ await ui.save.click();assert(!data.includes('Cancelled'));assert(data.includes('Concurrent child'));assert.equal(writes,2);
+ assert(!ui.modal.closed);assert.equal(ui.input.value,'Cancelled');ui.modal.close();
+ beforeSave=null;await manager.refresh();ui=createFor(current);ui.enter('Methods');await ui.save.click();
+ assert.equal(writes,3);assert(C.placementState(C.parse(data).groups,paths,current).every(m=>m.subgroup==='Methods'));
+ assert.deepEqual(placements().map(m=>m.subgroup),['Other','Papers']);assert.equal(placements()[0].notes,'Externally edited');
  // Publication Venue: native checkmarks plus explicit new-name input, without preset metadata.
  const view={detailRow:{path:'papers/One.pdf',venues:['arXiv']},plugin:{snapshot:{library:[{venues:['arXiv','CoRL 2027']}]}},contentEl:{ownerDocument:doc},venueInput:new Element(),async saveQuickField(key,value){assert.equal(key,'venues');this.detailRow.venues=value;return true;}};
  const anchor=new Element();let menu=ldbPaperVenueMenu(view,anchor);assert(menu.native);assert(menu.items.find(i=>i.title==='arXiv').checked);assert(!menu.items.find(i=>i.title==='CoRL 2027').checked);

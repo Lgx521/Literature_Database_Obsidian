@@ -2,7 +2,7 @@
 // Loaded only when the user opens DeepSeek Beta. No SDK, background service,
 // embedding index, startup work, or background scan. The model proposes data;
 // only the guarded, explicit Apply path below can change the vault.
-module.exports=function({Plan,WebExcerpt,WebResources,Engine,Collections,TagTree,Organization,Sha256,CitationMetadata,SourceTransaction,loadPdfJs,requestUrl,tr,desktop=false,nodeRequire=null}){
+module.exports=function({Plan,WebExcerpt,renderWeb,WebResources,Engine,Collections,TagTree,Organization,Sha256,CitationMetadata,SourceTransaction,loadPdfJs,requestUrl,tr,desktop=false,nodeRequire=null}){
  const ENDPOINT='https://api.deepseek.com/chat/completions';
  const MAX_PAGES=12,MAX_CHARS=48000,MAX_BYTES=50*1024*1024;
  function pageText(items,limit){
@@ -122,21 +122,69 @@ module.exports=function({Plan,WebExcerpt,WebResources,Engine,Collections,TagTree
     }
    },{owner:this,cancelled:()=>this.closed||!this.enabled||this.plugin.stopped,timeout:45000});
   }
-  async extractWeb(source,check,limits={}){
-   let page,reader=limits.webReader||'deepseek';
-   if(reader==='deepseek'){
-    page=await this.fetchWeb(source.url,check);
-    // A confirmed plan must keep the same representation for its evidence
-    // hash. Do not silently replace provider Markdown with local plain text.
-    if(!page&&limits.webReader)fail('网页读取方式不可用，请重新规划');
+  validWebText(value){return WebExcerpt.validPaste(value);}
+  pastedWeb(fallback,value){
+   return {path:fallback.path,revision:fallback.revision,page:WebExcerpt.pasted(value)};
+  }
+  async renderPage(url,html,check){
+   check();
+   if(!desktop||!renderWeb)fail('此网页需要动态加载，请粘贴网页正文');
+   this.onPhase?.('rendering');
+   const controller=new AbortController();
+   this.cancelRequest=()=>controller.abort();
+   // Keep the request slot until the separate browser has actually exited.
+   const wire=Promise.resolve().then(()=>{
+    check();
+    return renderWeb(url,html,{signal:controller.signal,extract:text=>WebExcerpt.extract({status:200,headers:{'content-type':'text/html'},text})});
+   });
+   this.wire=wire;
+   try{return await wire;}
+   catch(_){check();fail('动态网页未能加载正文，请粘贴网页正文');}
+   finally{this.cancelRequest=null;this.wire=null;this.onIdle?.();}
+  }
+  async directWeb(url,check,pinned){
+   let response;
+   try{
+    // Never use http(): its Authorization header belongs only to DeepSeek.
+    response=await this.hostRequest({url,method:'GET',headers:{Accept:'text/html, application/xhtml+xml, text/plain'},throw:false},check,30000);
+   }catch(error){check();if(this.wire||error.message===tr('请求超时；本次不会写入文献'))throw error;fail('网页读取失败，请检查链接或网站访问限制');}
+   check();
+   // A confirmed plan never switches representations. A dynamic shell is
+   // eligible only after status, MIME, size and login checks have passed.
+   try{return {reader:'direct',page:WebExcerpt.extract(response)};}
+   catch(error){
+    if(error.code!=='dynamic'||pinned==='direct')throw error;
+    return {reader:'rendered',page:await this.renderPage(url,response.text,check)};
    }
-   if(!page){
-    reader='direct';let response;
+  }
+  async extractWeb(source,check,limits={}){
+   const {webReader:pinned,manual}=limits;
+   let page,reader=pinned||(manual?'pasted':'deepseek');
+   if(reader==='pasted'){
+    if(!manual||manual.path!==source.path||manual.revision!==source.revision)fail('网页正文已改变，请重新规划');
+    page=manual.page;
+   }else{
+    let provider=reader==='deepseek';
     try{
-     // Never use http(): its Authorization header belongs only to DeepSeek.
-     response=await this.hostRequest({url:source.url,method:'GET',headers:{Accept:'text/html, application/xhtml+xml, text/plain'},throw:false},check,30000);
-    }catch(error){check();if(error.message===tr('请求超时；本次不会写入文献'))throw error;fail('网页读取失败，请检查链接或网站访问限制');}
-    check();try{page=WebExcerpt.extract(response);}finally{response=null;}
+     if(provider){
+      page=await this.fetchWeb(source.url,check);
+      if(!page&&pinned)fail('网页读取方式不可用，请重新规划');
+     }
+     if(!page){
+      provider=false;
+      ({page,reader}=await this.directWeb(source.url,check,pinned));
+      if(pinned&&reader!==pinned)fail('网页读取方式不可用，请重新规划');
+     }
+    }catch(error){
+     check();
+     // A timed-out transport continues to block submission until it settles.
+     // Never offer another reader to bypass provider permission/billing errors.
+     const timedOut=error.message===tr('请求超时；本次不会写入文献');
+     if(provider&&!timedOut)throw error;
+     if(pinned)fail('网页读取方式不可用，请重新规划');
+     error.webFallback={path:source.path,url:source.url,revision:source.revision};
+     throw error;
+    }
    }
    check();const evidenceRevision=Sha256(page.title+'\n'+page.text);
    const text=(page.title? page.title+'\n':'')+page.text;
@@ -201,7 +249,7 @@ module.exports=function({Plan,WebExcerpt,WebResources,Engine,Collections,TagTree
   planBase(data){return {categories:catalog(data).map(({name,subgroups})=>({name,subgroups}))};}
   planFingerprint(data){return Sha256(JSON.stringify(this.planBase(data)));}
   planChoices(plan,edits){return Plan.choices(plan,edits);}
-  async planInbox(paths,language,progress=()=>{}){return this.run(async check=>{
+  async planInbox(paths,language,progress=()=>{},manual=null){return this.run(async check=>{
    this.writable();if(!this.selectedModel())fail('请选择 API 返回的模型');
    const batch=[...new Set(paths)];if(!batch.length||batch.length>20)fail('请选择最多 20 篇收件箱文献');
    const data=await this.sources({tags:false}),base=this.planBase(data),papers=[],excerpts=[];
@@ -209,7 +257,7 @@ module.exports=function({Plan,WebExcerpt,WebResources,Engine,Collections,TagTree
    if(data.rows.some(r=>batch.includes(r.path)&&r.organizing==='人工完成'))fail('此文献已人工完成，Agent 不可修改');
    for(const [index,path] of batch.entries()){
     check();const file=this.file(path,data);if(!(file.kind==='web'?file.inbox:path.startsWith('temp/')))fail('请选择最多 20 篇收件箱文献');progress(index,batch.length,path);let excerpt;
-    try{excerpt=await this.extract(file,check);}catch(error){check();throw Error(file.name+': '+error.message);}check();
+    try{excerpt=await this.extract(file,check,1,{manual:manual?.get(path)});}catch(error){check();throw Object.assign(Error(file.name+': '+error.message),{webFallback:error.webFallback});}check();
     papers.push({index,path,filename:file.name,fileRevision:excerpt.revision,...(excerpt.kind==='web'?{evidenceRevision:excerpt.evidenceRevision,webReader:excerpt.webReader}:{})});excerpts.push({index,filename:file.name,kind:excerpt.kind||'pdf',pages:excerpt.pages});
    }
    let response;try{response=await this.request(Plan.messages(base,excerpts,language),check,6000);}finally{excerpts.length=0;}
@@ -226,7 +274,7 @@ module.exports=function({Plan,WebExcerpt,WebResources,Engine,Collections,TagTree
    // Approval is session-only and cannot be forged by passing a JSON object.
    this.approvedPlans??=new WeakMap();this.approvedPlans.set(approved,new Map());return approved;
   }
-  async organize(path,language,approved=null){return this.run(async check=>{
+  async organize(path,language,approved=null,manual=null){return this.run(async check=>{
 
    this.writable();if(!this.selectedModel())fail('请选择 API 返回的模型');const data=await this.sources(),row=data.rows.find(r=>r.path===path);if(row?.organizing==='人工完成')fail('此文献已人工完成，Agent 不可修改');
    const placements=data.groups.filter(g=>g.scope==='library'&&g.members.some(m=>m.path===path)).map(g=>({scope:'library',name:g.name,subgroup:g.members.find(m=>m.path===path).subgroup||''}));
@@ -239,7 +287,7 @@ module.exports=function({Plan,WebExcerpt,WebResources,Engine,Collections,TagTree
     batchTags=this.approvedPlans.get(approved);
     input={...data,groups,rows:[...data.rows,{tags:[...batchTags.keys()].join(' ')}]};
    }
-   const file=this.file(path,data),excerpt=await this.extract(file,check,1,{webReader:assignment?.webReader});check();
+   const file=this.file(path,data),excerpt=await this.extract(file,check,1,{webReader:assignment?.webReader,manual});check();
    if(assignment?.evidenceRevision&&assignment.evidenceRevision!==excerpt.evidenceRevision)fail('网页正文已改变，请重新规划');
    const messages=approved?Plan.paperMessages(vocabulary(input),excerpt.pages,assignment,language,excerpt.kind):prompt(data,excerpt.pages,language,excerpt.kind,placements);
    const response=await this.request(messages,check);let {value,usage}=response;
