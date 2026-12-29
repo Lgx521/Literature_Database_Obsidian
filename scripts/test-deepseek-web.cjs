@@ -16,8 +16,15 @@ const requestUrl=async req=>{
  assert.equal(req.url,'https://api.deepseek.com/chat/completions');assert.equal(req.headers.Authorization,'Bearer sk-synthetic-web-test');
  assert(!req.body.includes('SECRET_'));assert(!req.body.includes('sk-synthetic'));return {status:200,text:JSON.stringify({choices:[{finish_reason:'stop',message:{content:JSON.stringify(reply||good())}}]})};
 };
+// A minimal detached document fixture for an empty shell and a rendered text node.
+let renderer=null;
+const document={implementation:{createHTMLDocument(){
+ const content={querySelector:q=>q.startsWith('script[')&&content.text.startsWith('<script')?{}:null,querySelectorAll:()=>[]};
+ return {createElement(name){assert.equal(name,'template');return {content,set innerHTML(v){content.text=v;}};},
+  createTreeWalker(root){let text=root.text.startsWith('<script')?'':root.text;return {nextNode(){if(!text)return null;const node={nodeValue:text};text='';return node;}};}};
+}}};
 const Plan=require('./deepseek-plan')({TagTree:T,Collections:C,tr:I.t});
-const runtime=require('./deepseek-beta')({Plan,WebResources:require('./web-resources'),WebExcerpt:require('./web-excerpt')({tr:I.t}),Engine:E,Collections:C,TagTree:T,Organization:O,Sha256:require('./sha256'),CitationMetadata:require('./citation-metadata'),SourceTransaction:require('./source-transaction'),loadPdfJs:()=>{throw Error('No PDF reads for web');},requestUrl,tr:I.t,nodeRequire:()=>{throw Error('No Node IO for web');},desktop:true});
+const runtime=require('./deepseek-beta')({Plan,WebResources:require('./web-resources'),WebExcerpt:require('./web-excerpt')({tr:I.t,document}),renderWeb:(...args)=>renderer(...args),Engine:E,Collections:C,TagTree:T,Organization:O,Sha256:require('./sha256'),CitationMetadata:require('./citation-metadata'),SourceTransaction:require('./source-transaction'),loadPdfJs:()=>{throw Error('No PDF reads for web');},requestUrl,tr:I.t,nodeRequire:()=>{throw Error('No Node IO for web');},desktop:true});
 const service=new runtime.Service(plugin);service.enable('sk-synthetic-web-test');service.models=[{id:'synthetic-model',maxOutput:6000}];service.selectModel('synthetic-model');
 const sources=()=>['library.md','collections.md','tags.md'].map(p=>files.get(p));
 const row=id=>E.parseLibrary(files.get('library.md')).find(r=>r.path===id);
@@ -61,5 +68,56 @@ function update(id,changes){files.set('library.md',E.updateLibraryEntry(files.ge
  fetchHold=()=>new Promise(resolve=>finish=resolve);n=requests.length;await assert.rejects(service.organize(e,'en'),/timed out/);assert(service.wire);assert.equal(requests.length,n+1,'Timed-out Fetch must not overlap a direct request');finish({status:404,text:'{}'});await new Promise(r=>setImmediate(r));service.hostRequest=hostRequest;fetchHold=null;
  fetchHold=()=>{throw Error('SECRET_PROVIDER_NETWORK_ERROR')};assert.equal((await service.organize(e,'en')).coverage.reader,'direct');fetchHold=null;
  hold=()=>{throw Error('SECRET_NETWORK_ERROR')};await assert.rejects(service.organize(e,'en'),err=>!err.message.includes('SECRET_'));hold=null;
+ // Dynamic shells are retried only in the desktop reader on the same URL.
+ // The fake renderer returns text via the same inert extractor as a direct page.
+ const dynamic=add('dynamic-1'),shell={status:200,headers:{'content-type':'text/html'},text:'<script src="/app.js"></script><div id="root"></div>'};
+ webResponse=shell;let renders=0;
+ renderer=async(url,html,{signal,extract})=>{
+  assert.equal(url,row(dynamic).url);assert.equal(html,shell.text);assert(!signal.aborted);renders++;
+  return extract(body);
+ };
+ const firstRender=await service.organize(dynamic,'en');
+ assert.equal(firstRender.coverage.reader,'rendered');assert.equal(renders,1);
+ assert(!JSON.stringify(firstRender).includes('implementation and evaluation'));
+ reply=planReply;
+ const renderedPlan=await service.approvePlan(await service.planInbox([dynamic],'en'));
+ assert.equal(renderedPlan.papers[0].webReader,'rendered');
+ reply={title:good().title,tldr:good().tldr,tags:good().tags,uncertainty:''};
+ fetchResponse={status:200,text:JSON.stringify({title:'New provider',content:body})};n=requests.length;
+ assert.equal((await service.organize(dynamic,'en',renderedPlan)).coverage.reader,'rendered');
+ assert.equal(requests.length,n+2);assert.equal(renders,3);
+ renderer=async(url,html,{extract})=>extract(body+' changed');n=requests.length;
+ await assert.rejects(service.organize(dynamic,'en',renderedPlan),/content changed/);assert.equal(requests.length,n+1);
+ webResponse=normal();await assert.rejects(service.organize(dynamic,'en',renderedPlan),/reader is unavailable/);
+ fetchResponse=null;reply=null;webResponse=shell;
+ let started;renderer=async(url,html,{signal})=>new Promise((resolve,reject)=>{started=true;signal.addEventListener('abort',()=>reject(Error('closed')));});
+ n=requests.length;const rendering=service.organize(dynamic,'en');while(!started)await new Promise(r=>setImmediate(r));
+ assert(service.wire);service.cancel();await assert.rejects(rendering,/Cancelled/);assert(!service.wire);assert.equal(requests.length,n+2);
+ // Pasted evidence persists only through confirmation of its own Inbox batch.
+ const Work=require('./deepseek-work'),work=new Work(service,{tr:I.t}),unchanged=sources();
+ renderer=async()=>{throw Error('SECRET_BROWSER_ERROR');};
+ await work.planInbox([dynamic]);const fallback=work.planFallback;assert.equal(fallback.path,dynamic);assert(!work.error.includes('SECRET_'));
+ n=requests.length;await assert.rejects(work.submitWebText(fallback,'Short'),/160/);
+ await assert.rejects(work.submitWebText(fallback,'x'.repeat(48001)),/48,000/);assert.equal(requests.length,n);
+ reply=planReply;await work.submitWebText(fallback,body);assert.equal(work.plan.papers[0].webReader,'pasted');
+ assert(!JSON.stringify(work.plan).includes('implementation and evaluation'));assert(!work.planFallback);
+ reply={title:good().title,tldr:good().tldr,tags:good().tags,uncertainty:''};await work.confirmPlan();
+ assert.equal(work.items[0].proposal.coverage.reader,'pasted');assert.equal(work.manual.size,0);
+ assert.equal(requests.length,n+2,'Only planning and generation should run after paste');
+ assert.deepEqual(sources(),unchanged);assert(!JSON.stringify(work.items).includes('implementation and evaluation'));
+ work.clear();reply=null;
+ // A manual retry cannot discard other previews or send a stale paste for a changed link.
+ const failed=add('failed-11',false);let reads=0;
+ hold=()=>++reads===1?normal():shell;await work.organize([dynamic,failed]);hold=null;
+ const other=work.items[0];other.edits.tldr='Keep my edits';
+ const retry=work.items[1].webFallback;n=requests.length;await work.submitWebText(retry,body);
+ assert.equal(work.items[1].proposal.coverage.reader,'pasted');assert.equal(requests.length,n+1);
+ assert.equal(work.items[0],other);assert.equal(other.edits.tldr,'Keep my edits');
+ await assert.rejects(work.submitWebText(retry,body),/changed/);assert.equal(requests.length,n+1);
+ work.clear();await work.organize([failed]);update(failed,{url:'https://example.test/replacement'});n=requests.length;
+ await work.submitWebText(work.items[0].webFallback,body);assert.match(work.error,/changed/);assert.equal(requests.length,n);
+ work.clear();await work.planInbox([dynamic]);reply=planReply;await work.submitWebText(work.planFallback,body);
+ assert.equal(work.manual.size,1);work.clear();assert.equal(work.manual.size,0);assert(!work.planFallback);
+ work.close();webResponse=null;reply=null;
  console.log('PASS: web AI organization, inbox planning, protected metadata, provenance, same-ID filing, paired rollback, content/URL conflicts, limits, privacy and cancellation.');
  }finally{service.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

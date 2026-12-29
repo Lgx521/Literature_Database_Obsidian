@@ -89,7 +89,7 @@ module.exports=class LiteratureManager extends Plugin {
   }
   async changeLanguage(language){
     if(!['auto','zh','en'].includes(language))return;
-    if(this.hasPendingEdit()||this.importing||this.migrating||this.groupDrag||this.app.workspace.getLeavesOfType(NAV_VIEW).some(l=>l.view?.renaming))throw new Error(tr('切换前请保存或取消编辑，并关闭其他文献库对话框。'));
+    if(this.hasPendingEdit()||this.childPlacementModal||this.importing||this.migrating||this.groupDrag||this.app.workspace.getLeavesOfType(NAV_VIEW).some(l=>l.view?.renaming))throw new Error(tr('切换前请保存或取消编辑，并关闭其他文献库对话框。'));
     this.membershipMenu?.close();
     // Save before changing the UI; a failed settings write leaves the active language intact.
     const previous=this.settings,settings={...previous,language};await this.saveData(settings);
@@ -540,6 +540,12 @@ module.exports=class LiteratureManager extends Plugin {
           const actual=group&&rows.map(row=>{const m=group.members.find(m=>m.path===row.path);return m?m.notes:null;});
           if(!group||JSON.stringify(actual)!==JSON.stringify(expected.members))throw new Error(tr('集合归属或项目备注已被修改，请重新打开勾选菜单'));
         }
+        // Create the child and place the entire selection in the same guarded
+        // source change. Failed validation must never leave an empty child.
+        if(expected?.createChild){
+          if(!target?.subgroup||from||move||!ldbSameCollection(target,expected.target)||!expected.placements?.every(Boolean))throw new Error(tr('无效子类操作'));
+          text=Collections.addChild(text,target.scope,target.name,target.subgroup,expected.createChild);
+        }
         const paths=rows.map(r=>r.path),next=Collections.change(text,paths,target,{from,move});
         result=Collections.transferSummary(groups,paths,target,{from,move});return next;
       };
@@ -651,5 +657,5 @@ module.exports=class LiteratureManager extends Plugin {
       else await this.app.workspace.getLeaf('tab').openFile(file);
     }catch(e){new Notice(e.message,8000);}
   }
-  onunload(){this.stopped=true;this.webResourceModal?.close();this.advancedSearchModal?.close();this.deepSeekModal?.close();this.deepSeekWork?.close();this.deepSeek?.close();for(const [win,frame] of this.resumeFrames||[])win.cancelAnimationFrame(frame);this.resumeFrames?.clear();this.pdfWork?.close();this.tagFilterMenu?.close();this.tagMap?.close(true);this.membershipMenu?.close();this.removalModal?.close();clearTimeout(this.timer);this.snapshotCache?.clear();this.refreshDirty?.clear();for(const leaf of this.app.workspace.getLeavesOfType(NAV_VIEW))leaf.view.stopCountdowns?.();this.endPaperDrag();this.endGroupDrag();}
+  onunload(){this.stopped=true;this.webResourceModal?.close();this.advancedSearchModal?.close();this.deepSeekModal?.close();this.deepSeekWork?.close();this.deepSeek?.close();for(const [win,frame] of this.resumeFrames||[])win.cancelAnimationFrame(frame);this.resumeFrames?.clear();this.pdfWork?.close();this.tagFilterMenu?.close();this.tagMap?.close(true);this.membershipMenu?.close();this.childPlacementModal?.close();this.removalModal?.close();clearTimeout(this.timer);this.snapshotCache?.clear();this.refreshDirty?.clear();for(const leaf of this.app.workspace.getLeavesOfType(NAV_VIEW))leaf.view.stopCountdowns?.();this.endPaperDrag();this.endGroupDrag();}
 };

@@ -23,34 +23,99 @@ class LdbCollectionPicker {
     return menu;
   }
 }
-function ldbChildMenu(plugin,rows,target,position,doc){
-  if(plugin.hasPendingEdit()){new Notice(tr('请先保存或取消右侧编辑'));return;}
-  const group=plugin.snapshot.collections?.find(g=>g.scope===target.scope&&g.name===target.name);if(!group)return;
-  const expected={target,placements:Collections.placementState(plugin.snapshot.collections,rows.map(r=>r.path),target)},menu=new Menu().setUseNativeMenu(!Platform?.isMobile);
-  menu.addItem(item=>item.setTitle(group.name).setIsLabel(true));
-  for(const subgroup of [...(group.subgroups||[]),'']){
-    const checked=expected.placements.every(m=>m&&(m.subgroup||'')===subgroup);
-    menu.addItem(item=>item.setTitle(subgroup||tr('未分组')).setChecked(checked).onClick(async()=>{
-      try{await plugin.changeMembership(rows,{...target,subgroup},null,false,expected);}catch(e){new Notice(e.message,8000);}
-    }));
-  }
-  menu.showAtPosition(position,doc);return menu;
+// Only this picker changes placement within the current parent. The other
+// pickers manage membership and transfers to different parents.
+function ldbSameCollection(group,current){
+  return !!current&&group.scope===current.scope&&group.name===current.name;
 }
-function ldbOpenCollectionMenu(plugin,rows,position,doc){
+function ldbChildMenu(plugin,rows,target,position,doc,defer=false){
+  if(plugin.stopped||plugin.childPlacementModal||!rows.length)return;
+  if(plugin.hasPendingEdit()||plugin.importing){new Notice(tr('请先保存或取消右侧编辑'));return;}
+  const groups=plugin.snapshot.collections||[],group=groups.find(g=>ldbSameCollection(g,target));
+  const placements=Collections.placementState(groups,rows.map(r=>r.path),target);
+  if(!group||!placements?.every(Boolean)){new Notice(tr('来源集合已改变，请刷新后重试'));return;}
+  plugin.membershipMenu?.close();
+  const picker=new LdbCollectionPicker(plugin,rows,position,doc);plugin.membershipMenu=picker;
+  const expected={target,placements},state=Collections.childState(group);
+  const create=()=>{
+    const selected=picker.rows;picker.close();
+    if(plugin.stopped||plugin.childPlacementModal)return;
+    if(plugin.hasPendingEdit()||plugin.importing){new Notice(tr('请先保存或取消右侧编辑'));return;}
+    const modal=new ChildPlacementModal(plugin,selected,{...expected,createChild:state});
+    plugin.childPlacementModal=modal;modal.open();
+  };
+  const show=()=>{
+    if(picker.closed||plugin.stopped||doc?.hidden||plugin.hasPendingEdit()||plugin.importing){picker.close();return;}
+    if(!state.names.length)return create();
+    const menu=picker.createMenu();
+    menu.addItem(item=>item.setTitle(group.name).setIsLabel(true));
+    for(const subgroup of [...state.names,'']){
+      const checked=placements.every(m=>m.subgroup===subgroup);
+      menu.addItem(item=>item.setTitle(subgroup||tr('未分组')).setChecked(checked).setDisabled(checked).onClick(picker.action(async()=>{
+        const selected=picker.rows;picker.close();
+        if(checked||plugin.stopped)return;
+        try{await plugin.changeMembership(selected,{...target,subgroup},null,false,expected);}catch(e){new Notice(e.message,8000);}
+      })));
+    }
+    menu.addSeparator();
+    menu.addItem(item=>item.setTitle(tr('新建子类…')).setIcon('folder-plus').onClick(picker.action(create)));
+    menu.showAtPosition(position,doc);return menu;
+  };
+  // Allow the original paper context menu to finish closing first.
+  if(defer)picker.timer=setTimeout(show,0);
+  else return show();
+}
+class ChildPlacementModal extends Modal {
+  constructor(plugin,rows,expected){super(plugin.app);Object.assign(this,{plugin,rows,expected});}
+  onOpen(){
+    this.modalEl?.addClass('ldb-dialog');
+    this.titleEl.setText(tr('新建子类')+' · '+this.expected.target.name);
+    const input=this.contentEl.createEl('input',{type:'text',cls:'ldb-full-width',attr:{placeholder:tr('子类名称'),'aria-label':tr('子类名称'),autocomplete:'off',maxlength:'80'}});
+    const error=this.contentEl.createDiv({cls:'ldb-form-error',attr:{role:'alert'}}),actions=this.contentEl.createDiv('ldb-actions');
+    const cancel=ldbButton(actions,tr('取消'),()=>this.close());
+    const save=ldbButton(actions,tr`创建并移入 ${this.rows.length} 篇`,async()=>{
+      const subgroup=input.value.trim();
+      if(!subgroup||this.saving||this.plugin.stopped||this.plugin.childPlacementModal!==this)return;
+      this.saving=input.readOnly=save.disabled=cancel.disabled=true;
+      try{
+        await this.plugin.changeMembership(this.rows,{...this.expected.target,subgroup},null,false,this.expected);
+        if(this.plugin.childPlacementModal===this)this.close();
+      }catch(e){
+        if(this.plugin.childPlacementModal!==this)return;
+        this.saving=input.readOnly=save.disabled=cancel.disabled=false;
+        error.setText(e.message);input.focus();
+      }
+    },'mod-cta');
+    save.disabled=true;
+    input.addEventListener('input',()=>{save.disabled=this.saving||!input.value.trim();error.setText('');});
+    input.addEventListener('keydown',e=>{
+      if(e.isComposing||e.keyCode===229)return;
+      if(e.key==='Enter'){e.preventDefault();save.click();}
+      else if(e.key==='Escape'&&!this.saving){e.preventDefault();this.close();}
+    });
+    input.focus();
+  }
+  onClose(){
+    if(this.plugin.childPlacementModal===this)this.plugin.childPlacementModal=null;
+    this.rows=[];this.expected=null;this.contentEl.empty();
+  }
+}
+function ldbOpenCollectionMenu(plugin,rows,position,doc,current=null){
   if(plugin.hasPendingEdit()){new Notice(tr('请先保存或取消右侧编辑'));return;}
   plugin.membershipMenu?.close();
-  const picker=new CollectionMembershipMenu(plugin,rows,position,doc);plugin.membershipMenu=picker;
+  const picker=new CollectionMembershipMenu(plugin,rows,position,doc,current);plugin.membershipMenu=picker;
   // A native context-menu click must finish before its replacement menu opens.
   picker.timer=setTimeout(()=>picker.show(),0);
 }
 class CollectionMembershipMenu extends LdbCollectionPicker {
+  constructor(plugin,rows,position,doc,current=null){super(plugin,rows,position,doc);this.current=current;}
   show(){
     if(this.closed||this.plugin.stopped||this.doc?.hidden)return;
     if(this.plugin.hasPendingEdit()){this.close();return;}
     const menu=this.createMenu();
     const groups=this.plugin.snapshot.collections||[];let sections=0;
     for(const [scope,title] of [['library',tr('分类')],['projects',tr('写作项目')]]){
-      const list=groups.filter(g=>g.scope===scope);if(!list.length)continue;
+      const list=groups.filter(g=>g.scope===scope&&!ldbSameCollection(g,this.current));if(!list.length)continue;
       if(sections++)menu.addSeparator();
       menu.addItem(item=>item.setTitle(title).setIsLabel(true));
       for(const group of list){
@@ -148,19 +213,19 @@ class CollectionMoveMenu extends LdbCollectionPicker {
       catch(e){new Notice(e.message,8000);}
     });
     for(const group of groups){
-      const current=group.name===this.from.name;
+      if(group===source)continue;
       const target={scope:group.scope,name:group.name};
       menu.addItem(item=>{
-        if(!group.subgroups?.length||typeof item.setSubmenu!=='function'){item.setTitle(group.name).setChecked(current).setDisabled(current).onClick(choose(target));return;}
-        item.setTitle((current?'✓ ':'')+group.name);
+        if(!group.subgroups?.length||typeof item.setSubmenu!=='function'){item.setTitle(group.name).onClick(choose(target));return;}
+        item.setTitle(group.name);
         const children=item.setSubmenu(),placements=Collections.placementState(groups,paths,target);
         for(const subgroup of [...group.subgroups,'']){
           const placed=placements.every(m=>m&&(m.subgroup||'')===subgroup);
-          children.addItem(child=>child.setTitle(subgroup||tr('未分组')).setChecked(placed).setDisabled(current&&placed).onClick(choose({...target,subgroup})));
+          children.addItem(child=>child.setTitle(subgroup||tr('未分组')).setChecked(placed).onClick(choose({...target,subgroup})));
         }
       });
     }
-    if(groups.length<2&&!source.subgroups?.length)menu.addItem(item=>item.setTitle(tr('请先在左侧新建目标集合')).setDisabled(true));
+    if(groups.length<2){this.close();new Notice(tr('请先在左侧新建目标集合'));return;}
     menu.showAtPosition(this.position,this.doc);
   }
 }

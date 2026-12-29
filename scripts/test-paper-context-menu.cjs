@@ -29,6 +29,16 @@ vm.runInNewContext(fs.readFileSync('main.js','utf8')+'\nmodule.exports.Browser=L
  function menu(scope,category,clicked=row){view.scope=scope;view.filters.category=category;view.rows=view.visibleRows=[clicked,other];view.selectedPaths=new Set([clicked.path,other.path]);view.listEl.events.contextmenu({target:{closest:()=>({dataset:{paperPath:clicked.path}})},preventDefault(){},clientX:10,clientY:10});return Menu.last;}
  let m=menu('library','Robotics'),labels=m.items.map(i=>i.title);
  assert.equal(labels[0],'在 Finder 中显示');assert.equal(labels.indexOf('设置子类…'),labels.indexOf('加入分类／项目…')+1);assert.deepEqual(labels.slice(-3),['导出选中文献…','从当前分类移除','移至回收站']);assert.equal(imports.length,0,'Opening a menu must not import desktop modules');
+ assert(!labels.includes('移到…'),'No other category is available to move to');
+ view.filters.subgroup='RL';m=menu('library','Robotics');
+ assert(!m.items.some(i=>i.title==='移出子类'),'Ungrouped is handled by Set subcategory');
+ view.filters.subgroup=null;
+ const flat={scope:'library',name:'Flat',subgroups:[],members:[]};plugin.snapshot.collections.push(flat);
+ const available=menu('library','Robotics').items.map(i=>i.title);assert(available.includes('移到…'));
+ const all=plugin.snapshot.collections;plugin.snapshot.collections=[flat];
+ const single=menu('library','Flat').items.map(i=>i.title);
+ assert(single.includes('新建子类…'));assert(!single.some(t=>['移到…','加入分类／项目…','设置子类…'].includes(t)));
+ plugin.snapshot.collections=all;
  await m.items[0].click();assert.deepEqual(revealed,[path.resolve('/vault',pdf)],'Reveal only the clicked PDF, preserving spaces, Unicode and shell metacharacters');
  m=menu('projects','Writing');assert.deepEqual(m.items.slice(-2).map(i=>i.title),['从当前项目移除','移至回收站']);
  m=menu('library','');assert(!m.items.some(i=>i.title==='从当前分类移除'));
