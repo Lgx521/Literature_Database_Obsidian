@@ -21,7 +21,7 @@ Plan Inbox categories and subcategories before organizing individual papers. Dee
 
 ![DeepSeek organization with editable title, summary, tags and categories](docs/screenshots/ai-organization.jpg)
 
-AI reads selected PDFs or webpages and sends their text and your taxonomy to DeepSeek when you start a task. Key storage, encrypted sync and the feature toggle are covered in the [AI guide](docs/deepseek-beta.md).
+AI reads selected PDFs or webpages and sends their text and your taxonomy to DeepSeek when you start a task. For [dynamic pages](docs/web-resources.md#dynamic-pages), desktop can launch an isolated local browser. You can also paste the original page text if reading fails. Key storage, encrypted sync and the feature toggle are covered in the [AI guide](docs/deepseek-beta.md).
 
 ## Built for a growing library
 
