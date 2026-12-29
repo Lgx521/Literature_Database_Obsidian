@@ -1,6 +1,6 @@
 # Community releases
 
-The [Community listing](https://community.obsidian.md/plugins/paper-reservoir-dashboard) was published on **2026-10-13**. The initial submission checklist covered **4.3.1**; the current release is **4.10.2**. New releases are reviewed separately and may take time to propagate to the app directory.
+The [Community listing](https://community.obsidian.md/plugins/paper-reservoir-dashboard) was published on **2026-10-13**. The initial submission checklist covered **4.3.1**; the current release is **4.10.3**. New releases are reviewed separately and may take time to propagate to the app directory.
 
 ## Repository and distribution
 
@@ -10,7 +10,7 @@ The [Community listing](https://community.obsidian.md/plugins/paper-reservoir-da
 | Root `README.md`, `LICENSE`, `manifest.json` | Present; usage, installation, screenshots, data access and platform limits documented |
 | Plugin identity | `paper-reservoir-dashboard`, displayed as Literature Database, author shengzhegan; retain the installed ID for upgrade compatibility |
 | Community entry | Published as `paper-reservoir-dashboard`; retain this ID across updates |
-| Version metadata | Manifest, package and version map agree on `4.10.2`; release tag must be exactly `4.10.2`, without `v` |
+| Version metadata | Manifest, package and version map agree on `4.10.3`; release tag must be exactly `4.10.3`, without `v` |
 | Description | Short action statement, under 250 characters, ending with a period |
 | Minimum app | `1.8.7` for the public `getLanguage()` API; native menus and deferred views also use public APIs available by this version |
 | Mobile declaration | `isDesktopOnly: false`; mobile paths use browser/vault APIs and are tested with Node/Electron imports forbidden |
@@ -26,7 +26,7 @@ The first release is [4.3.1](https://github.com/Lgx521/Literature_Database_Obsid
 - New installs do not create source files or take over the workspace just by enabling the plugin. **Create library** is explicit. New libraries have no predefined categories or writing projects; users create their own.
 - Initialization refuses source-name collisions, preserves an existing `AGENTS.md` and leaves originals intact. Legacy migration requires source markers and backs up before renaming; it does not rename unrelated notes based only on their names.
 - Startup opening and source-table redirects are configurable. Existing libraries retain their prior behavior. The plugin does not close unrelated Markdown tabs on startup or detach leaves during unload.
-- Commands do not include the plugin ID in their IDs and define no default keyboard shortcuts. No sample-plugin placeholder code, client telemetry, ads, self-updater, runtime package installer or dynamic downloaded code is used.
+- Commands do not include the plugin ID in their IDs and define no default keyboard shortcuts. No sample-plugin placeholder code, client telemetry, ads, self-updater, runtime package installer or remote plugin code is used. Desktop webpage organization can launch an isolated local browser to run the selected page’s scripts. These run outside Obsidian.
 - Source mutations use guarded `vault.process` operations with backups. The adapter is used for hidden maintenance data that the indexed Vault API cannot access. macOS import uses explicit argv to `ditto`; PDF opening uses explicit argv to the default opener, with no shell expansion.
 - UI content is built with DOM helpers rather than injecting note text as HTML. Citation exports use escaped/sanitized HTML. CSS is scoped to plugin classes/views, and inputs use the current window document.
 - Vault/workspace handlers use `registerEvent`; refresh/countdown timers are cancelled on unload/close. Citation work checks unload/cancellation before writing.
@@ -35,7 +35,7 @@ The first release is [4.3.1](https://github.com/Lgx521/Literature_Database_Obsid
 
 ## Validation and limits
 
-- **71 synthetic regression suites pass on macOS**, including first-run defaults, initialization races, existing-file preservation, legacy migration, concurrent source edits, citation evidence, deletion scope, trash, deadlines, inline controls advanced-search semantics/cache lifecycle, scoped text selection, credential locking, disclosure motion, search-result navigation, desktop file-manager actions, web intake/AI/restore, editable Inbox plan tags and inline math lifecycle.
+- **72 synthetic regression suites pass on macOS**, including first-run defaults, initialization races, existing-file preservation, legacy migration, concurrent source edits, citation evidence, deletion scope, trash, deadlines, inline controls advanced-search semantics/cache lifecycle, scoped text selection, credential locking, disclosure motion, search-result navigation, desktop file-manager actions, web intake/AI/restore, isolated browser rendering, pasted webpage text, editable Inbox placements and inline math lifecycle.
 - macOS application smoke checks use a separate temporary vault: plugin enable/disable, settings, explicit creation and library opening. No personal vault is used for testing.
 - The locked dependency audit reports **0 known vulnerabilities** as of the check date. This is not a guarantee that the software is vulnerability-free.
 - Release CI tests macOS and Linux, compares the rebuilt dependency bundle and validates version/asset consistency before publishing. Linux skips the two macOS Finder/clipboard suites; this does not establish Linux GUI compatibility.
